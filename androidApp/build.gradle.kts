@@ -38,8 +38,8 @@ android {
         applicationId = "dev.ame.polaris"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1       // bump by 1 for every release (Android uses this to tell newer from older)
-        versionName = "1.0.0" // the version you see
+        versionCode = 2       // bump by 1 for every release (Android uses this to tell newer from older)
+        versionName = "1.1.0" // the version you see
     }
     packaging {
         resources {

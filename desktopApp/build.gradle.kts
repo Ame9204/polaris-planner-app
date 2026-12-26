@@ -22,7 +22,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Polaris"          // the name you see in Start, Settings → Apps, and the install folder
-            packageVersion = "1.0.0"         // bump this for every release (MSI needs MAJOR.MINOR.PATCH)
+            packageVersion = "1.1.0"         // bump this for every release (MSI needs MAJOR.MINOR.PATCH)
             description = "Your day at a glance: schedule, calendar, tasks and notes"
             vendor = "Ame"
 
