@@ -18,11 +18,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Your Supabase project. The publishable key is meant to be in apps; the database's security rules protect the data. */
 object SupabaseConfig {
@@ -39,6 +42,8 @@ data class SyncStatus(
     val lastSynced: Long? = null,
     /** A short message when the last try failed (e.g. offline). Cleared by the next success. */
     val problem: String? = null,
+    /** Set when signing in with this email would replace another account's data: ask first. */
+    val confirmSwitchTo: String? = null,
 )
 
 /**
@@ -66,8 +71,16 @@ class SyncManager(private val db: PolarisDatabase, private val scope: CoroutineS
     fun start() {
         scope.launch {
             _status.update { it.copy(lastSynced = settings.get(LAST_SYNCED)?.toLongOrNull()) }
-            client.auth.sessionStatus.collectLatest { session ->
-                if (session is SessionStatus.Authenticated) {
+            // Only sync when the data on this device belongs to the signed-in account (see claim).
+            // distinctUntilChanged: syncing itself writes settings, and that mustn't restart us.
+            val owner = settings.observe(SyncEngine.OWNER).distinctUntilChanged()
+            client.auth.sessionStatus.combine(owner, ::Pair).collectLatest { (session, ownerId) ->
+                val userId = (session as? SessionStatus.Authenticated)?.session?.user?.id
+                if (userId != null && ownerId == null) {
+                    // First sign-in here, or signed in since before owners were recorded.
+                    // Saving the owner brings us straight back here.
+                    lock.withLock { engine.claim(userId) }
+                } else if (session is SessionStatus.Authenticated && userId == ownerId) {
                     _status.update { it.copy(signedIn = true, email = session.session.user?.email) }
                     coroutineScope {
                         // Local changes -> sync a few seconds later (also fires once right away)
@@ -96,11 +109,37 @@ class SyncManager(private val db: PolarisDatabase, private val scope: CoroutineS
         scope.launch { runSync() }
     }
 
-    /** Returns an error message to show, or null if it worked. */
-    suspend fun signIn(email: String, password: String): String? = attempt {
-        client.auth.signInWith(Email) {
-            this.email = email.trim()
-            this.password = password
+    /**
+     * Returns an error message to show, or null if it worked. If this device holds another
+     * account's data, it asks first: status.confirmSwitchTo is set, and signing in again with
+     * [replaceLocal] erases that data from this device and continues.
+     */
+    suspend fun signIn(email: String, password: String, replaceLocal: Boolean = false): String? {
+        attempt {
+            client.auth.signInWith(Email) {
+                this.email = email.trim()
+                this.password = password
+            }
+        }?.let { return it }
+        return claimDevice(email.trim(), replaceLocal)
+    }
+
+    /** Checks the new account may use this device's data; if not, signs out again and says why. */
+    private suspend fun claimDevice(email: String, replaceLocal: Boolean): String? {
+        val userId = client.auth.currentUserOrNull()?.id
+        val claim = if (userId == null) null else lock.withLock { engine.claim(userId, replaceLocal) }
+        if (claim == Claim.Ok) {
+            _status.update { it.copy(confirmSwitchTo = null) }
+            return null
+        }
+        attempt { client.auth.signOut() }
+        _status.update { it.copy(confirmSwitchTo = email.takeIf { claim == Claim.NeedsConfirm }) }
+        return when (claim) {
+            Claim.NeedsConfirm ->
+                "This device has another account's data. Switching removes it from this device; it stays in that account's cloud."
+            Claim.Unsent ->
+                "This device has changes that were never uploaded to its previous account. Sign in to that account and sync first."
+            else -> "Couldn't read the account. Try again."
         }
     }
 
@@ -118,21 +157,31 @@ class SyncManager(private val db: PolarisDatabase, private val scope: CoroutineS
         return if (client.auth.currentSessionOrNull() == null) {
             "Account created. Check your email to confirm it, then sign in."
         } else {
-            null
+            claimDevice(email.trim(), replaceLocal = false)
         }
     }
 
     /** Signs out on this device. Your data stays here and in the cloud. */
     suspend fun signOut() {
-        attempt { client.auth.signOut() }
-        engine.reset() // a different account would start fresh
-        settings.remove(LAST_SYNCED)
-        _status.update { SyncStatus() }
+        lock.withLock {
+            // Upload the last changes first, so switching accounts later can't lose them. The
+            // extra round lets rows that just arrived be marked as uploaded too. Skipped if offline.
+            attempt {
+                withTimeoutOrNull(10_000) {
+                    for (round in 1..3) {
+                        if (engine.syncOnce().pulled == 0) break
+                    }
+                }
+            }
+            attempt { client.auth.signOut() }
+            settings.remove(LAST_SYNCED)
+            _status.update { SyncStatus() }
+        }
     }
 
     private suspend fun runSync() {
-        if (!_status.value.signedIn) return
         lock.withLock {
+            if (!_status.value.signedIn) return // checked inside: we may have waited for a sign-out
             _status.update { it.copy(syncing = true) }
             try {
                 engine.syncOnce()
@@ -164,6 +213,8 @@ class SyncManager(private val db: PolarisDatabase, private val scope: CoroutineS
             "email not confirmed" in text -> "Confirm your email first (check your inbox)."
             "already registered" in text || "already exists" in text -> "That email already has an account. Sign in instead."
             "password" in text && ("short" in text || "least" in text) -> "Password is too short (at least 6 characters)."
+            // A table or column this version needs isn't in the cloud yet
+            "schema cache" in text -> "Notes can't sync yet: run supabase/schema.sql in Supabase again."
             "relation" in text && "does not exist" in text -> "The cloud tables aren't set up yet (run supabase/schema.sql)."
             "unable to resolve" in text || "timeout" in text || "connect" in text || "network" in text -> "Offline. Will retry."
             else -> e.message?.lineSequence()?.firstOrNull()?.take(120) ?: "Sync failed."
@@ -172,6 +223,6 @@ class SyncManager(private val db: PolarisDatabase, private val scope: CoroutineS
 
     companion object {
         private const val LAST_SYNCED = "sync.lastSynced"
-        private val SYNCED_TABLES = arrayOf("tasks", "events", "schedule_blocks", "notes")
+        private val SYNCED_TABLES = arrayOf("tasks", "events", "schedule_blocks", "note_folders", "notes")
     }
 }

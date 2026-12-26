@@ -1,8 +1,5 @@
 package dev.ame.polaris.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -10,9 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -24,14 +19,12 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.ame.polaris.LocalPage
 import dev.ame.polaris.Palette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -45,9 +38,12 @@ val PagePadding = 24.dp
 val ReadableWidth = 720.dp
 
 /**
- * The top of a page: a big title, an optional gold subtitle (e.g. the date), and
- * buttons on the right.
+ * How much room a page leaves at the bottom of its lists, so the last item can scroll
+ * clear of the glass navigation. App() sets it.
  */
+val LocalBottomSpace = compositionLocalOf { 0.dp }
+
+/** The top of a page: its name, a quiet subtitle (e.g. the date), and buttons on the right. */
 @Composable
 fun PageHeader(
     title: String,
@@ -55,32 +51,15 @@ fun PageHeader(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    // A solid panel in the page's colour, spec-sheet style: a small "02" in the corner,
-    // a dot, then the title in big wide capitals and the subtitle as a mono caption.
-    val page = LocalPage.current
-    PolarisCard(modifier.fillMaxWidth(), color = page.color) {
-        Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(page.number, style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier.size(7.dp).clip(CircleShape)
-                        .background(if (page.color == Palette.Terracotta) Palette.Ink else Palette.Terracotta)
-                )
-                Spacer(Modifier.weight(1f))
-                // The panel's colour as a hex code, like "#EOA15E" in the reference
-                Text(hexCode(page.color), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(end = 12.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(title.uppercase(), style = MaterialTheme.typography.headlineMedium)
-                    if (subtitle != null) {
-                        Text(subtitle.uppercase(), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-                actions()
+    // A little lower than the edge, clear of the star in the corner
+    Row(modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        actions()
     }
 }
 
@@ -102,32 +81,22 @@ fun QuietIconButton(icon: ImageVector, description: String, onClick: () -> Unit,
     }
 }
 
-/** What a page shows when it has nothing yet: an icon, a line saying so, and a hint what to do. */
+/** What a page shows when it has nothing yet: a line saying so, and a hint what to do. */
 @Composable
-fun EmptyState(icon: ImageVector, title: String, hint: String, modifier: Modifier = Modifier) {
+fun EmptyState(title: String, hint: String, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier.fillMaxWidth().padding(vertical = 40.dp, horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(64.dp).clip(CircleShape).background(colors.surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(30.dp))
-        }
-        Spacer(Modifier.height(16.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, color = colors.onBackground, textAlign = TextAlign.Center)
+    Column(modifier.fillMaxWidth().padding(vertical = 24.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = Palette.Soft)
         Spacer(Modifier.height(4.dp))
-        Text(hint, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(hint, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     }
 }
 
 // ---------- Undo ----------
 
 /**
- * Shows "Task deleted · Undo" at the bottom of the screen. Deleting happens right away
- * (no "are you sure?" dialogs), and Undo puts the item back.
+ * Shows "Task deleted · Undo" at the bottom of the screen. Things are deleted by holding
+ * them (see HoldToDelete.kt), not through "are you sure?" dialogs, and Undo puts them back.
  */
 class UndoController(private val host: SnackbarHostState, private val scope: CoroutineScope) {
     fun offer(message: String, undo: () -> Unit) {
@@ -135,6 +104,14 @@ class UndoController(private val host: SnackbarHostState, private val scope: Cor
             host.currentSnackbarData?.dismiss() // only one at a time
             val result = host.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
             if (result == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+
+    /** A short message with nothing to undo. */
+    fun hint(message: String) {
+        scope.launch {
+            host.currentSnackbarData?.dismiss()
+            host.showSnackbar(message)
         }
     }
 }
@@ -154,10 +131,7 @@ fun PolarisSnackbarHost(host: SnackbarHostState, modifier: Modifier = Modifier) 
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
             actionColor = MaterialTheme.colorScheme.primary,
-            shape = MaterialTheme.shapes.medium,
+            shape = RoundedCornerShape(20.dp),
         )
     }
 }
-
-/** Arranges items with the standard gap between them. */
-val ItemGap = Arrangement.spacedBy(8.dp)

@@ -31,4 +31,10 @@ class FakeEventDao : EventDao {
     override suspend fun changedSince(since: Long): List<CalendarEvent> = items.value.filter { it.changedAt > since }
 
     override suspend fun findById(id: String): CalendarEvent? = items.value.firstOrNull { it.id == id }
+
+    override suspend fun latestChange(): Long? = items.value.maxOfOrNull { it.changedAt }
+
+    override suspend fun eraseUpTo(through: Long) {
+        items.update { list -> list.filter { it.changedAt > through } }
+    }
 }

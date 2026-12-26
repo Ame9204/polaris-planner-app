@@ -15,17 +15,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -39,16 +33,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.TextField
+import dev.ame.polaris.Palette
+import dev.ame.polaris.ui.AddButton
+import dev.ame.polaris.ui.BrightButton
+import dev.ame.polaris.ui.LocalBottomSpace
+import dev.ame.polaris.ui.StarCheck
+import dev.ame.polaris.ui.holdToDelete
+import dev.ame.polaris.ui.layoutOutset
+import dev.ame.polaris.ui.plainFieldColors
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ame.polaris.ui.EmptyState
-import dev.ame.polaris.ui.ItemGap
 import dev.ame.polaris.ui.LocalUndo
 import dev.ame.polaris.ui.PageHeader
 import dev.ame.polaris.ui.PagePadding
 import dev.ame.polaris.ui.PolarisIcons
-import dev.ame.polaris.ui.QuietIconButton
 import dev.ame.polaris.ui.ReadableWidth
 import dev.ame.polaris.ui.DateButton
 import dev.ame.polaris.ui.TimeButton
@@ -63,8 +65,12 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
-import dev.ame.polaris.ui.GoldIconButton
-import dev.ame.polaris.ui.PolarisCard
+
+/** How many finished tasks show before "Show more". */
+const val DoneShown = 3
+
+/** Finished tasks, the ones finished last first. (changedAt is when a task was last touched, normally ticking it.) */
+fun latestDone(tasks: List<Task>): List<Task> = tasks.filter { it.done }.sortedByDescending { it.changedAt }
 
 @Composable
 fun TasksScreen(
@@ -80,7 +86,8 @@ fun TasksScreen(
 
     // Undone first, sorted by due date (no date last); done tasks after.
     val todo = tasks.filter { !it.done }.sortedWith(compareBy(nullsLast()) { it.due })
-    val done = tasks.filter { it.done }
+    val done = latestDone(tasks)
+    var showAllDone by rememberSaveable { mutableStateOf(false) }
 
     // The task whose "Remind me" dialog is open, if any
     var remindingTask by remember { mutableStateOf<Task?>(null) }
@@ -90,7 +97,7 @@ fun TasksScreen(
         undo.offer("Task deleted") { vm.restore(task) }
     }
 
-    Column(modifier.fillMaxSize().padding(PagePadding).widthIn(max = ReadableWidth)) {
+    Column(modifier.fillMaxSize().padding(start = PagePadding, end = PagePadding, top = PagePadding).widthIn(max = ReadableWidth)) {
         PageHeader(
             "Tasks",
             subtitle = when {
@@ -102,17 +109,15 @@ fun TasksScreen(
         Spacer(Modifier.height(16.dp))
 
         AddTaskRow(onAdd = vm::add)
-        Spacer(Modifier.height(16.dp))
 
         if (tasks.isEmpty()) {
             EmptyState(
-                PolarisIcons.Tasks,
                 "No tasks yet",
                 "Add one above. Give it a due date to see it on the Calendar.",
             )
         }
 
-        LazyColumn(verticalArrangement = ItemGap) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalBottomSpace.current)) {
             // animateItem(): rows slide into place when the list changes, instead of jumping.
             items(todo, key = { it.id }) { task ->
                 TaskRow(
@@ -127,12 +132,12 @@ fun TasksScreen(
                 item(key = "done-header") {
                     Text(
                         "Done",
-                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).animateItem(),
-                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 20.dp, bottom = 4.dp).animateItem(),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                items(done, key = { it.id }) { task ->
+                items(if (showAllDone) done else done.take(DoneShown), key = { it.id }) { task ->
                     TaskRow(
                         task, today,
                         onToggle = { vm.toggleDone(task.id) },
@@ -140,6 +145,17 @@ fun TasksScreen(
                         onDelete = { delete(task) },
                         modifier = Modifier.animateItem(),
                     )
+                }
+                if (done.size > DoneShown) {
+                    item(key = "done-more") {
+                        TextButton(
+                            onClick = { showAllDone = !showAllDone },
+                            // Text buttons pad their text by 12 dp; this lines it up with the list
+                            modifier = Modifier.offset(x = (-12).dp).animateItem(),
+                        ) {
+                            Text(if (showAllDone) "Show less" else "Show ${done.size - DoneShown} more", color = Palette.Soft)
+                        }
+                    }
                 }
             }
         }
@@ -199,7 +215,7 @@ private fun ReminderDialog(task: Task, today: LocalDate, onDismiss: () -> Unit, 
     )
 }
 
-/** Text field + optional due date + Add button. Keeps its own typing state until you press Add. */
+/** "New task" to type into. The due date and + only appear once you've started typing. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddTaskRow(onAdd: (String, LocalDate?) -> Unit) {
@@ -213,22 +229,21 @@ private fun AddTaskRow(onAdd: (String, LocalDate?) -> Unit) {
         due = null
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextField(
             value = title,
             onValueChange = { title = it },
             placeholder = { Text("New task") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() }),
-            modifier = Modifier.weight(1f),
+            colors = plainFieldColors(),
+            // Text fields pad their text by 16 dp; this lines it up with the title above
+            modifier = Modifier.weight(1f).offset(x = (-16).dp),
         )
-        TextButton(onClick = { pickingDate = true }) {
-            Icon(PolarisIcons.Calendar, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-            Text(due?.let(::shortDate) ?: "Due")
-        }
-        GoldIconButton(onClick = ::submit, enabled = title.isNotBlank()) {
-            Icon(PolarisIcons.Add, contentDescription = "Add task")
+        if (title.isNotBlank()) {
+            BrightButton(onClick = { pickingDate = true }) { Text(due?.let(::shortDate) ?: "Due") }
+            AddButton("Add task", onClick = ::submit)
         }
     }
 
@@ -254,6 +269,10 @@ private fun AddTaskRow(onAdd: (String, LocalDate?) -> Unit) {
     }
 }
 
+/**
+ * A ring, the task, and when it's due. Tap the ring to finish it, tap the task to set a
+ * reminder, hold it to delete. The sooner it's due, the brighter it is.
+ */
 @Composable
 private fun TaskRow(
     task: Task,
@@ -263,56 +282,28 @@ private fun TaskRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    PolarisCard(modifier.fillMaxWidth()) {
-        Row(
-            Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = task.done,
-                onCheckedChange = { onToggle() },
-                colors = CheckboxDefaults.colors(
-                    checkedColor = colors.primary,
-                    checkmarkColor = colors.onPrimary,
-                    uncheckedColor = colors.onSurfaceVariant,
-                ),
-            )
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(
-                    task.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (task.done) colors.onSurfaceVariant else colors.onSurface,
-                    textDecoration = if (task.done) TextDecoration.LineThrough else null,
-                )
-                task.due?.let { due ->
-                    val overdue = !task.done && due < today
-                    Text(
-                        dueLabel(due, today),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (overdue) colors.error else colors.primary,
-                    )
-                }
-                task.remindAt?.let { at ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(PolarisIcons.Bell, contentDescription = "Reminder", tint = colors.onSurfaceVariant, modifier = Modifier.size(14.dp))
-                        Text(
-                            " ${shortDate(at.date)}, ${hhmm(at.time)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
+    val due = task.due
+    val color = when {
+        task.done -> Palette.Done
+        due == null -> Palette.Muted
+        due.toEpochDays() - today.toEpochDays() <= 1 -> Palette.Text // overdue, today or tomorrow
+        else -> Palette.Soft
+    }
+    // Reaches 13 dp past the text on each side, so the ring (not its touch area) lines up with the title
+    Row(
+        modifier.fillMaxWidth().layoutOutset(13.dp).holdToDelete(onDelete, onClick = onReminder).padding(end = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StarCheck(task.done, onToggle, label = task.title, color = color)
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(task.title, style = MaterialTheme.typography.bodyLarge, color = color)
+            task.remindAt?.let { at ->
+                Text("Reminder ${shortDate(at.date)}, ${hhmm(at.time)}", style = MaterialTheme.typography.bodySmall, color = if (task.done) Palette.Done else Palette.Muted)
             }
-            // The bell is gold when this task has its own reminder
-            IconButton(onClick = onReminder) {
-                Icon(
-                    PolarisIcons.Bell,
-                    contentDescription = if (task.remindAt != null) "Change reminder" else "Add reminder",
-                    tint = if (task.remindAt != null) colors.primary else colors.onSurfaceVariant,
-                )
-            }
-            QuietIconButton(PolarisIcons.Delete, "Delete task", onClick = onDelete)
+        }
+        val label = if (task.done) "Done" else due?.let { dueLabel(it, today) }
+        if (label != null) {
+            Text(label, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = color)
         }
     }
 }

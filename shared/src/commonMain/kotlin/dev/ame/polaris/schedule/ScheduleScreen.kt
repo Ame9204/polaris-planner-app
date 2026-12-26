@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +54,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import dev.ame.polaris.Palette
+import dev.ame.polaris.ui.AddButton
+import dev.ame.polaris.ui.EmptyState
+import dev.ame.polaris.ui.HoldToDeleteButton
+import dev.ame.polaris.ui.LocalBottomSpace
+import dev.ame.polaris.ui.ReadableWidth
+import dev.ame.polaris.ui.StarMark
+import dev.ame.polaris.ui.WordTab
+import dev.ame.polaris.ui.holdToDelete
+import dev.ame.polaris.ui.layoutOutset
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ame.polaris.ui.DateArrows
 import dev.ame.polaris.ui.LocalUndo
@@ -64,16 +76,12 @@ import dev.ame.polaris.ui.PolarisIcons
 import dev.ame.polaris.ui.TimeButton
 import dev.ame.polaris.ui.rememberCurrentTime
 import dev.ame.polaris.util.hhmm
-import dev.ame.polaris.util.longDate
 import dev.ame.polaris.util.WeekOrder
 import dev.ame.polaris.util.shortDate
 import kotlinx.coroutines.flow.first
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
-import dev.ame.polaris.ui.CardAlpha
-import dev.ame.polaris.ui.Gold
-import dev.ame.polaris.ui.GoldButton
 import dev.ame.polaris.calendar.CalendarEvent
 import dev.ame.polaris.calendar.EventDao
 import dev.ame.polaris.calendar.EventDialog
@@ -109,12 +117,29 @@ fun ScheduleScreen(
     var editingEvent by remember { mutableStateOf<CalendarEvent?>(null) }
     val undo = LocalUndo.current
 
-    // When the day, week or view changes, scroll so the useful part shows: an hour before
+    fun deleteBlock(block: ScheduleBlock) {
+        vm.delete(block.id)
+        undo.offer("Block deleted") { vm.restore(block) }
+    }
+
+    fun deleteSeries(block: ScheduleBlock, day: LocalDate, scope: SeriesScope) {
+        vm.deleteSeries(block, day, scope)
+        val what = when (scope) {
+            SeriesScope.ThisDay -> "for ${shortDate(day)}"
+            SeriesScope.Following -> "from ${shortDate(day)} on"
+            SeriesScope.All -> "on all days"
+        }
+        // Undo puts the block back exactly as it was (series dates and all)
+        undo.offer("Deleted \"${block.title}\" $what") { vm.restore(block) }
+    }
+
+    // When the week changes, scroll so the useful part shows: an hour before
     // now when today is on screen, otherwise 7 AM. (Waits until there's room to scroll.)
     val scroll = rememberScrollState()
     val hourPx = with(LocalDensity.current) { HourHeight.toPx() }
     val todayShown = state.days.any { it.date == state.today }
     LaunchedEffect(state.days.first().date, state.view) {
+        if (!isWeek) return@LaunchedEffect // Day view is a plain list
         snapshotFlow { scroll.maxValue }.first { it > 0 }
         val hour = if (todayShown) (now.hour - 1).coerceAtLeast(0) else 7
         scroll.animateScrollTo((hour * hourPx).toInt())
@@ -125,47 +150,59 @@ fun ScheduleScreen(
         PageHeader(
             "Schedule",
             subtitle = when {
-                isWeek -> "Week · ${weekLabel(state.days.map { it.date })}"
-                state.isToday -> "Today · ${longDate(state.date)}"
-                else -> longDate(state.date)
+                isWeek -> "${weekLabel(state.days.map { it.date })}"
+                state.isToday -> "Today, ${shortDate(state.date)}"
+                else -> "${state.date.dayOfWeek.shortName()}, ${shortDate(state.date)}"
             },
         ) {
             DateArrows(onToday = vm::goToToday, onPrevious = vm::previous, onNext = vm::next)
         }
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !isWeek, onClick = { vm.setView(ScheduleView.Day) }, label = { Text("Day") })
-            FilterChip(selected = isWeek, onClick = { vm.setView(ScheduleView.Week) }, label = { Text("Week") })
+        // Text buttons pad their word by 12 dp; this lines "Day" up with the title
+        Row(Modifier.layoutOutset(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            WordTab("Day", selected = !isWeek, onClick = { vm.setView(ScheduleView.Day) })
+            WordTab("Week", selected = isWeek, onClick = { vm.setView(ScheduleView.Week) })
             Spacer(Modifier.weight(1f))
-            GoldButton(onClick = { dialog = DialogTarget.New(LocalTime(9, 0), state.date, repeatOnTappedDay = false) }) {
-                Icon(PolarisIcons.Add, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-                Text("Add block")
-            }
+            AddButton("Add block", onClick = { dialog = DialogTarget.New(LocalTime(9, 0), state.date, repeatOnTappedDay = false) })
         }
         Spacer(Modifier.height(8.dp))
 
-        val gridModifier = if (isWeek) Modifier.fillMaxWidth() else Modifier.widthIn(max = 720.dp)
-        if (isWeek) {
-            WeekHeader(state.days.map { it.date }, state.today, onDayClick = vm::openDay, modifier = gridModifier)
-        }
-        // All-day events don't have a place on the timeline, so they get a strip above it
-        if (state.days.any { it.allDayEvents.isNotEmpty() }) {
-            AllDayStrip(state.days, onEventClick = { editingEvent = it }, modifier = gridModifier)
-        }
-        TimelineGrid(
-            columns = state.days,
-            today = state.today,
-            now = now,
-            scroll = scroll,
-            onBlockClick = { block, day -> dialog = DialogTarget.Edit(block, day) },
-            onEventClick = { editingEvent = it },
-            onEmptyTap = { day, time ->
+        if (!isWeek) {
+            DayList(
+                day = state.days.first(),
+                today = state.today,
+                now = now,
+                onBlockClick = { dialog = DialogTarget.Edit(it, state.date) },
+                onBlockDelete = { block ->
+                    // A repeating block: just this day. (All days, or from here on, are in its dialog.)
+                    if (block.repeats) deleteSeries(block, state.date, SeriesScope.ThisDay) else deleteBlock(block)
+                },
+                onEventClick = { editingEvent = it },
+                onEventDelete = { event ->
+                    vm.deleteEvent(event.id)
+                    undo.offer("Event deleted") { vm.restoreEvent(event) }
+                },
+                modifier = Modifier.weight(1f).widthIn(max = ReadableWidth),
+            )
+        } else {
+            WeekHeader(state.days.map { it.date }, state.today, onDayClick = vm::openDay, modifier = Modifier.fillMaxWidth())
+            // All-day events don't have a place on the timeline, so they get a strip above it
+            if (state.days.any { it.allDayEvents.isNotEmpty() }) {
+                AllDayStrip(state.days, onEventClick = { editingEvent = it }, modifier = Modifier.fillMaxWidth())
+            }
+            TimelineGrid(
+                columns = state.days,
+                today = state.today,
+                now = now,
+                scroll = scroll,
+                onBlockClick = { block, day -> dialog = DialogTarget.Edit(block, day) },
+                onEventClick = { editingEvent = it },
                 // In Week view you're usually building your routine, so a block added by
                 // tapping repeats on that weekday by default (you can switch it to Once).
-                dialog = DialogTarget.New(time, day, repeatOnTappedDay = isWeek)
-            },
-            modifier = gridModifier.weight(1f),
-        )
+                onEmptyTap = { day, time -> dialog = DialogTarget.New(time, day, repeatOnTappedDay = true) },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
     }
 
     dialog?.let { target ->
@@ -183,20 +220,15 @@ fun ScheduleScreen(
                 dialog = null
                 if (existing != null && existing.repeats) {
                     // A repeating block: ask whether this is for this day, the rest, or all days
-                    seriesChange = SeriesChange.Save(existing, day, BlockFields(title, start, end, days.toBits(), remind))
+                    seriesChange = SeriesChange(existing, day, BlockFields(title, start, end, days.toBits(), remind))
                 } else {
                     vm.save(existing, title, start, end, days, onDate = day, remindMinutesBefore = remind)
                 }
             },
             onDelete = existing?.let { block ->
-                {
+                { scope ->
                     dialog = null
-                    if (block.repeats) {
-                        seriesChange = SeriesChange.Delete(block, day)
-                    } else {
-                        vm.delete(block.id)
-                        undo.offer("Block deleted") { vm.restore(block) }
-                    }
+                    if (block.repeats) deleteSeries(block, day, scope) else deleteBlock(block)
                 }
             },
         )
@@ -204,24 +236,11 @@ fun ScheduleScreen(
 
     seriesChange?.let { change ->
         SeriesScopeDialog(
-            deleting = change is SeriesChange.Delete,
             day = change.day,
             onDismiss = { seriesChange = null },
             onPick = { scope ->
                 seriesChange = null
-                when (change) {
-                    is SeriesChange.Save -> vm.saveSeries(change.block, change.day, scope, change.fields)
-                    is SeriesChange.Delete -> {
-                        vm.deleteSeries(change.block, change.day, scope)
-                        val what = when (scope) {
-                            SeriesScope.ThisDay -> "for ${shortDate(change.day)}"
-                            SeriesScope.Following -> "from ${shortDate(change.day)} on"
-                            SeriesScope.All -> "on all days"
-                        }
-                        // Undo puts the block back exactly as it was (series dates and all)
-                        undo.offer("Deleted \"${change.block.title}\" $what") { vm.restore(change.block) }
-                    }
-                }
+                vm.saveSeries(change.block, change.day, scope, change.fields)
             },
         )
     }
@@ -264,26 +283,19 @@ private sealed interface DialogTarget {
     data class Edit(val block: ScheduleBlock, val day: LocalDate) : DialogTarget
 }
 
-/** A change to a repeating block, waiting for "this day / following / all days". */
-private sealed interface SeriesChange {
-    val block: ScheduleBlock
-    val day: LocalDate
+/** An edit to a repeating block, waiting for "this day / following / all days". */
+private data class SeriesChange(val block: ScheduleBlock, val day: LocalDate, val fields: BlockFields)
 
-    data class Save(override val block: ScheduleBlock, override val day: LocalDate, val fields: BlockFields) : SeriesChange
-    data class Delete(override val block: ScheduleBlock, override val day: LocalDate) : SeriesChange
-}
-
-/** "Change / delete repeating block: This day only · This and following days · All days". */
+/** "Change repeating block: This day only, This and following days, All days". */
 @Composable
 private fun SeriesScopeDialog(
-    deleting: Boolean,
     day: LocalDate,
     onDismiss: () -> Unit,
     onPick: (SeriesScope) -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (deleting) "Delete repeating block" else "Change repeating block") },
+        title = { Text("Change repeating block") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -293,8 +305,7 @@ private fun SeriesScopeDialog(
                 Spacer(Modifier.height(4.dp))
                 ScopeOption("This day only", shortDate(day), onClick = { onPick(SeriesScope.ThisDay) })
                 ScopeOption("This and following days", "from ${shortDate(day)} on", onClick = { onPick(SeriesScope.Following) })
-                // Deleting every day is the big one, so it's red
-                ScopeOption("All days", "the whole series", onClick = { onPick(SeriesScope.All) }, danger = deleting)
+                ScopeOption("All days", "the whole series", onClick = { onPick(SeriesScope.All) })
             }
         },
         confirmButton = {},
@@ -302,33 +313,96 @@ private fun SeriesScopeDialog(
     )
 }
 
-/** One choice in the "which days?" dialog, drawn as an outlined button with an arrow. */
+/** One choice in the "which days?" dialog. */
 @Composable
-private fun ScopeOption(label: String, detail: String, onClick: () -> Unit, danger: Boolean = false) {
-    val colors = MaterialTheme.colorScheme
-    val accent = if (danger) colors.error else colors.onSurface
-    val shape = RoundedCornerShape(14.dp)
-    Row(
+private fun ScopeOption(label: String, detail: String, onClick: () -> Unit) {
+    Column(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(accent.copy(alpha = 0.06f))
-            .border(1.dp, accent.copy(alpha = if (danger) 0.7f else 0.28f), shape)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f))
             .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 11.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = accent)
-            Text(detail.uppercase(), style = MaterialTheme.typography.labelSmall, color = if (danger) accent else colors.onSurfaceVariant)
-        }
-        Icon(PolarisIcons.ChevronRight, contentDescription = null, tint = accent)
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = Palette.Text)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
     }
 }
 
-// ---------- The timeline ----------
+// ---------- Day view ----------
 
-/** Day names and dates above the week's columns. Today is gold; tap a day to open it. */
+/**
+ * One day as a plain list: a time, a title, and a small star next to what's on now.
+ * Tap to edit, hold to delete.
+ */
+@Composable
+private fun DayList(
+    day: ScheduleDay,
+    today: LocalDate,
+    now: LocalTime,
+    onBlockClick: (ScheduleBlock) -> Unit,
+    onBlockDelete: (ScheduleBlock) -> Unit,
+    onEventClick: (CalendarEvent) -> Unit,
+    onEventDelete: (CalendarEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val entries = day.entries.sortedBy { it.start }
+    if (entries.isEmpty() && day.allDayEvents.isEmpty()) {
+        EmptyState("Nothing scheduled", "Tap + to add a block.", modifier)
+        return
+    }
+    LazyColumn(modifier, contentPadding = PaddingValues(top = 8.dp, bottom = LocalBottomSpace.current)) {
+        items(day.allDayEvents, key = { "a-${it.id}" }) { event ->
+            DayRow("All day", event.title, null, Palette.Soft, false, { onEventClick(event) }, { onEventDelete(event) }, Modifier.animateItem())
+        }
+        items(entries, key = { if (it is TimelineEntry.Block) "b-${it.block.id}" else "e-${(it as TimelineEntry.Event).event.id}" }) { entry ->
+            val isNow = day.date == today && now >= entry.start && now < entry.end
+            val isPast = day.date < today || (day.date == today && entry.end <= now)
+            val color = if (isNow) Palette.Text else if (isPast) Palette.Done else Palette.Soft
+            when (entry) {
+                is TimelineEntry.Block -> DayRow(
+                    hhmm(entry.start), entry.block.title,
+                    detail = "Until ${hhmm(entry.end)}" + if (entry.block.repeats) ", ${repeatLabel(entry.block.days).lowercaseFirst()}" else "",
+                    color, isNow, { onBlockClick(entry.block) }, { onBlockDelete(entry.block) }, Modifier.animateItem(),
+                )
+                is TimelineEntry.Event -> DayRow(
+                    hhmm(entry.start), entry.event.title,
+                    detail = "Until ${hhmm(entry.end)}, event",
+                    color, isNow, { onEventClick(entry.event) }, { onEventDelete(entry.event) }, Modifier.animateItem(),
+                )
+            }
+        }
+    }
+}
+
+/** "Every day" -> "every day", but "Mon, Wed" stays as it is. */
+private fun String.lowercaseFirst(): String =
+    if (startsWith("Every") || startsWith("Week")) replaceFirstChar { it.lowercase() } else this
+
+@Composable
+private fun DayRow(
+    time: String,
+    title: String,
+    detail: String?,
+    color: Color,
+    isNow: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.fillMaxWidth().holdToDelete(onDelete, onClick = onClick).padding(vertical = 10.dp)) {
+        Text(time, Modifier.width(68.dp), style = MaterialTheme.typography.bodyLarge, color = if (isNow) color else if (color == Palette.Done) color else Palette.Muted)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = color)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = if (color == Palette.Done) color else Palette.Muted)
+        }
+        if (isNow) StarMark(Palette.Text, Modifier.padding(top = 5.dp, end = 4.dp), size = 12.dp)
+    }
+}
+
+// ---------- Week view: the timeline ----------
+
+/** Day names and dates above the week's columns. Today is brightest; tap a day to open it. */
 @Composable
 private fun WeekHeader(days: List<LocalDate>, today: LocalDate, onDayClick: (LocalDate) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -345,7 +419,7 @@ private fun WeekHeader(days: List<LocalDate>, today: LocalDate, onDayClick: (Loc
                     color = if (isToday) colors.primary else colors.onSurfaceVariant,
                 )
                 Box(
-                    Modifier.size(28.dp).clip(CircleShape).then(if (isToday) Modifier.background(Gold.Shine) else Modifier),
+                    Modifier.size(28.dp).clip(CircleShape).then(if (isToday) Modifier.background(colors.primary) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -377,7 +451,7 @@ private fun AllDayStrip(days: List<ScheduleDay>, onEventClick: (CalendarEvent) -
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
-                            .dashedGoldOutline(RoundedCornerShape(6.dp))
+                            .dashedOutline(RoundedCornerShape(6.dp))
                             .clickable { onEventClick(event) }
                             .padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 3.dp),
                     )
@@ -393,7 +467,7 @@ private fun AllDayStrip(days: List<ScheduleDay>, onEventClick: (CalendarEvent) -
 
 /**
  * Midnight to midnight, drawn to scale (a block's height is its length), with one column
- * per day: one in Day view, seven in Week view. Everything is placed with offsets inside
+ * per day. Everything is placed with offsets inside
  * one tall box that scrolls.
  */
 @Composable
@@ -413,7 +487,7 @@ private fun TimelineGrid(
     // pointerInput below is set up once per day; this makes it always call the latest onEmptyTap.
     val latestOnEmptyTap by rememberUpdatedState(onEmptyTap)
 
-    Box(modifier.verticalScroll(scroll).padding(vertical = 10.dp)) {
+    Box(modifier.verticalScroll(scroll).padding(top = 10.dp, bottom = LocalBottomSpace.current)) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(HourHeight * 24)) {
             val columnWidth = (maxWidth - Gutter) / columns.size
             val compact = columns.size > 1
@@ -428,7 +502,7 @@ private fun TimelineGrid(
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
-                Box(Modifier.offset(x = Gutter, y = y).width(maxWidth - Gutter).height(1.dp).background(colors.surface))
+                Box(Modifier.offset(x = Gutter, y = y).width(maxWidth - Gutter).height(1.dp).background(Color.White.copy(alpha = 0.05f)))
             }
 
             columns.forEachIndexed { index, column ->
@@ -437,7 +511,7 @@ private fun TimelineGrid(
 
                 // Thin line between days
                 if (index > 0) {
-                    Box(Modifier.offset(x = x).width(1.dp).fillMaxHeight().background(colors.surface))
+                    Box(Modifier.offset(x = x).width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.05f)))
                 }
 
                 // Empty space: tap to add a block on this day at that time (snapped to the half hour)
@@ -522,17 +596,14 @@ private fun BlockBox(
             .height(height - 2.dp)
             .alpha(if (isPast) 0.55f else 1f) // finished blocks fade back
             .clip(shape)
-            .background(colors.surface.copy(alpha = CardAlpha))
-            .border(if (isNow) 2.dp else 1.dp, Gold.Edge, shape)
+            .background(Color.White.copy(alpha = if (isNow) 0.18f else 0.08f))
             .clickable(onClick = onClick)
     ) {
-        // Gold strip down the left edge
-        Box(Modifier.width(if (compact) 3.dp else 4.dp).fillMaxHeight().background(Gold.Shine))
         Column(Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 3.dp)) {
             Text(
                 block.title,
                 style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -557,7 +628,7 @@ private fun BlockBox(
 }
 
 /**
- * A calendar event on the timeline: no fill, just a dashed gold outline, so it reads as
+ * A calendar event on the timeline: no fill, just a dashed outline, so it reads as
  * "something happening" rather than one of your own blocks.
  */
 @Composable
@@ -584,7 +655,7 @@ private fun EventBox(
             .height(height - 2.dp)
             .alpha(if (isPast) 0.55f else 1f)
             .clip(shape)
-            .dashedGoldOutline(shape)
+            .dashedOutline(shape)
             .clickable(onClick = onClick)
             .padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 3.dp)
     ) {
@@ -612,11 +683,11 @@ private fun EventBox(
     }
 }
 
-/** A dashed gold outline (Modifier.border can't do dashes, so it's drawn by hand). */
+/** A dashed outline (Modifier.border can't do dashes, so it's drawn by hand). */
 @Composable
-private fun Modifier.dashedGoldOutline(shape: RoundedCornerShape): Modifier {
+private fun Modifier.dashedOutline(shape: RoundedCornerShape): Modifier {
     // Read the colour here; drawBehind runs while drawing, outside composition.
-    val color = MaterialTheme.colorScheme.primary
+    val color = Palette.Muted
     return drawBehind {
     val stroke = 1.5.dp.toPx()
     val radius = shape.topStart.toPx(size, this)
@@ -651,7 +722,7 @@ private fun BlockDialog(
     viewedDate: LocalDate,
     onDismiss: () -> Unit,
     onSave: (title: String, start: LocalTime, end: LocalTime, days: Set<DayOfWeek>, remindMinutesBefore: Int?) -> Unit,
-    onDelete: (() -> Unit)?,
+    onDelete: ((SeriesScope) -> Unit)?,
 ) {
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var start by remember { mutableStateOf(existing?.start ?: initialStart) }
@@ -664,7 +735,8 @@ private fun BlockDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "New block" else "Edit block") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Scrolls: with all its options this is taller than a small phone
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -712,15 +784,25 @@ private fun BlockDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (end <= start) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                // A repeating block can go for one day, from here on, or entirely
+                if (existing != null && existing.repeats && onDelete != null) {
+                    Text("Hold to delete", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HoldToDeleteButton({ onDelete(SeriesScope.ThisDay) }, text = shortDate(viewedDate))
+                        HoldToDeleteButton({ onDelete(SeriesScope.Following) }, text = "${shortDate(viewedDate)} and after")
+                        HoldToDeleteButton({ onDelete(SeriesScope.All) }, text = "All days")
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = { onSave(title, start, end, days, remind) }, enabled = valid) { Text("Save") }
         },
         dismissButton = {
-            Row {
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onDelete != null && existing?.repeats != true) {
+                    HoldToDeleteButton({ onDelete(SeriesScope.All) })
                 }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }

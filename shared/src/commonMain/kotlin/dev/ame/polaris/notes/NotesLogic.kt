@@ -9,17 +9,23 @@ import kotlin.time.Instant
 
 // Pure logic for the Notes page: no UI, no database, easy to test.
 
-private val leadingMarkdown = Regex("""^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]]\s+)?|>\s*|\d+[.)]\s+)""")
-private val inlineMarkdown = Regex("""(\*\*|__|\*|_|`|~~)""")
-
 /**
  * The first line of text in [body], without Markdown symbols, for the list preview.
  * "## **Shopping** list" -> "Shopping list"
  */
 fun previewText(body: String, maxLength: Int = 80): String {
-    val line = body.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return ""
-    val plain = line.replace(leadingMarkdown, "").replace(inlineMarkdown, "").trim()
+    val plain = parseNote(body).firstNotNullOfOrNull { block ->
+        val text = block.table?.rows?.first()?.filter { it.isNotBlank() }?.joinToString(", ") ?: block.text
+        plainInline(text.trim().lineSequence().first()).trim().ifEmpty { null }
+    } ?: return ""
     return if (plain.length > maxLength) plain.take(maxLength).trimEnd() + "…" else plain
+}
+
+/** "2/5" when a note has checkboxes: how many are ticked. */
+fun checkProgress(body: String): String? {
+    if ('[' !in body) return null
+    val checks = parseNote(body).filter { it.kind == BlockKind.Check }
+    return if (checks.isEmpty()) null else "${checks.count { it.checked }}/${checks.size}"
 }
 
 /** The title to show in the list. Untitled notes use their first line instead. */

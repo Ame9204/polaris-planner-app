@@ -19,7 +19,7 @@ class FakeNoteDao : NoteDao {
         items.update { list -> list.filterNot { it.id == note.id } + note }
     }
 
-    override suspend fun updateContent(id: String, title: String, body: String, updatedAt: Long) {
+    override suspend fun updateContentAt(id: String, title: String, body: String, updatedAt: Long, now: Long) {
         items.update { list ->
             list.map { if (it.id == id) it.copy(title = title, body = body, updatedAt = updatedAt) else it }
         }
@@ -29,6 +29,10 @@ class FakeNoteDao : NoteDao {
         items.update { list -> list.map { if (it.id == id) it.copy(pinned = !it.pinned) else it } }
     }
 
+    override suspend fun setFolderAt(id: String, folderId: String?, now: Long) {
+        items.update { list -> list.map { if (it.id == id) it.copy(folderId = folderId) else it } }
+    }
+
     override suspend fun markDeleted(id: String, now: Long) {
         items.update { list -> list.filterNot { it.id == id } }
     }
@@ -36,4 +40,10 @@ class FakeNoteDao : NoteDao {
     override suspend fun changedSince(since: Long): List<Note> = items.value.filter { it.changedAt > since }
 
     override suspend fun findById(id: String): Note? = items.value.firstOrNull { it.id == id }
+
+    override suspend fun latestChange(): Long? = items.value.maxOfOrNull { it.changedAt }
+
+    override suspend fun eraseUpTo(through: Long) {
+        items.update { list -> list.filter { it.changedAt > through } }
+    }
 }

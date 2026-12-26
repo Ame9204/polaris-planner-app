@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import dev.ame.polaris.schedule.oneHourLater
 import dev.ame.polaris.ui.DateRangeButton
+import dev.ame.polaris.ui.HoldToDeleteButton
 import dev.ame.polaris.ui.TimeButton
 import dev.ame.polaris.util.newId
 import dev.ame.polaris.util.nowMillis
@@ -61,7 +62,7 @@ fun buildEvent(
 
 /**
  * Add or edit an event: title, day, all-day or start/end time.
- * Pass [existing] to edit (shows Delete when [onDelete] is given), or null to add on [date].
+ * Pass [existing] to edit (shows "Hold to delete" when [onDelete] is given), or null to add on [date].
  * [initialStart] pre-fills a time (e.g. where you tapped on the timeline) and unticks "All day".
  */
 @Composable
@@ -96,14 +97,14 @@ fun EventDialog(
                     Text("All day")
                 }
                 // One calendar for the dates: tap one day, or a first and a last day
-                Text("DATES", style = MaterialTheme.typography.labelMedium)
+                Text("Dates", style = MaterialTheme.typography.labelMedium)
                 DateRangeButton(day, lastDay, onPick = { from, to ->
                     day = from
                     lastDay = to
                 })
                 if (!allDay) {
                     // Start time is on the first day, end time on the last day
-                    Text("TIME", style = MaterialTheme.typography.labelMedium)
+                    Text("Time", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TimeButton("", start, onPick = {
                             start = it
@@ -126,9 +127,9 @@ fun EventDialog(
             ) { Text("Save") }
         },
         dismissButton = {
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {
-                    TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    HoldToDeleteButton(onDelete)
                 }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }

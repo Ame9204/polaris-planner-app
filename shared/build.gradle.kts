@@ -50,7 +50,6 @@ kotlin {
             // api: the app modules open the database, so they need to see Room's types too
             api(libs.room.runtime)
             implementation(libs.sqlite.bundled)
-            implementation(libs.markdown.renderer.m3)
             implementation(libs.navigationevent.compose)
             // Networking (weather): Ktor client + JSON
             implementation(libs.ktor.client.core)

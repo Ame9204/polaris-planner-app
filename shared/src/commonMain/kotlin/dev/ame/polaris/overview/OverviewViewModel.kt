@@ -14,17 +14,15 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 
 /** Today's slice of every other page. */
 data class OverviewUiState(
     val today: LocalDate,
+    val loaded: Boolean = false,                     // false until the database has answered
     val blocks: List<ScheduleBlock> = emptyList(),   // today's schedule, by start time
     val events: List<CalendarEvent> = emptyList(),   // the next few events, however far ahead
     val tasks: List<Task> = emptyList(),             // the most urgent unfinished tasks
-    val todayEvents: List<CalendarEvent> = emptyList(), // everything on today (for the count)
-    val dueTasks: List<Task> = emptyList(),          // all tasks due today or overdue (for the count)
 )
 
 /**
@@ -34,23 +32,17 @@ data class OverviewUiState(
  */
 class OverviewViewModel(
     eventDao: EventDao,
-    private val taskDao: TaskDao,
+    taskDao: TaskDao,
     scheduleDao: ScheduleDao,
     today: LocalDate = today(),
 ) : ViewModel() {
 
     val state: StateFlow<OverviewUiState> = combine(
         scheduleDao.observeForDay(today, today.dayOfWeek.bit()),
-        // A few extra, because today's already-finished events are hidden from the card
-        eventDao.observeUpcoming(today, GlanceCount + 5),
-        taskDao.observeNextDue(GlanceCount),
-        eventDao.observeBetween(today, today),
-        taskDao.observeOpenDueUntil(today),
-    ) { blocks, events, tasks, todayEvents, dueTasks ->
-        OverviewUiState(today, blocks, events, tasks, todayEvents, dueTasks)
+        // A few extra, because today's already-finished events are hidden
+        eventDao.observeUpcoming(today, ComingCount + 5),
+        taskDao.observeNextDue(ComingCount),
+    ) { blocks, events, tasks ->
+        OverviewUiState(today, loaded = true, blocks, events, tasks)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OverviewUiState(today))
-
-    fun completeTask(id: String) {
-        viewModelScope.launch { taskDao.toggleDone(id) }
-    }
 }

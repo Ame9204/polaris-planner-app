@@ -16,6 +16,14 @@ fun today(): LocalDate = Clock.System.todayIn(TimeZone.currentSystemDefault())
 /** Milliseconds since 1970, for `createdAt` fields. */
 fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
 
+/**
+ * The time to stamp on a change made now, given the newest change already on this device.
+ * Usually that's just the current time. But if another device's clock runs ahead, its synced
+ * changes look like they're from the future; an edit made here must still count as newer,
+ * or sync would skip it.
+ */
+fun changeTimeAfter(latest: Long?): Long = maxOf(nowMillis(), (latest ?: 0) + 1)
+
 /** A random unique id, safe to create offline on any device. */
 @OptIn(ExperimentalUuidApi::class)
 fun newId(): String = Uuid.random().toString()

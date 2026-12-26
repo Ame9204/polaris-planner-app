@@ -1,17 +1,11 @@
 package dev.ame.polaris.sync
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -27,14 +21,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.ame.polaris.Palette
-import dev.ame.polaris.ui.GoldButton
+import dev.ame.polaris.ui.BrightButton
 import dev.ame.polaris.util.hhmm
 import dev.ame.polaris.util.shortDate
 import dev.ame.polaris.util.today
@@ -46,28 +40,40 @@ import kotlin.time.Instant
 /** The app's SyncManager, for any screen that wants it. Null in tests and previews. */
 val LocalSync = staticCompositionLocalOf<SyncManager?> { null }
 
-/**
- * A small status line, e.g. "● SYNCED 12:03". Tap it to open the account panel.
- * Green dot = all good, tangerine = working on it, terracotta = signed out or a problem.
- */
+/** "Synced 12:03 · Sync now", always at the top of Overview. Tap the status for your account. */
 @Composable
-fun SyncBadge(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SyncLine(onOpenAccount: () -> Unit, modifier: Modifier = Modifier) {
     val sync = LocalSync.current ?: return
     val status by sync.status.collectAsState()
-    val (dot, text) = when {
-        !status.signedIn -> Palette.Terracotta to "SIGN IN TO SYNC"
-        status.syncing -> Palette.Tangerine to "SYNCING…"
-        status.problem != null -> Palette.Terracotta to status.problem!!.uppercase()
-        status.lastSynced != null -> Palette.Sage to "SYNCED ${timeLabel(status.lastSynced!!)}"
-        else -> Palette.Tangerine to "NOT SYNCED YET"
+    SyncLine(status, onOpenAccount, sync::syncNow, modifier)
+}
+
+@Composable
+fun SyncLine(status: SyncStatus, onOpenAccount: () -> Unit, onSyncNow: () -> Unit, modifier: Modifier = Modifier) {
+    val (color, text) = when {
+        !status.signedIn -> Palette.Soft to "Sign in to sync"
+        status.syncing -> Palette.Muted to "Syncing…"
+        status.problem != null -> Palette.Text to status.problem // problems are brighter
+        status.lastSynced != null -> Palette.Muted to "Synced ${timeLabel(status.lastSynced)}"
+        else -> Palette.Muted to "Not synced yet"
     }
-    Row(
-        modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    val style = MaterialTheme.typography.bodySmall
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(
+            text,
+            Modifier.weight(1f, fill = false).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Open account", onClick = onOpenAccount).padding(vertical = 8.dp),
+            style = style,
+            color = color,
+        )
+        if (status.signedIn && !status.syncing) {
+            Text(
+                "Sync now",
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onSyncNow).padding(vertical = 8.dp),
+                style = style,
+                color = Palette.Text,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -138,11 +144,13 @@ fun AccountDialog(onDismiss: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                     message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                    // Asked to sign in with a different account than this device's data belongs to
+                    val switching = status.confirmSwitchTo != null && status.confirmSwitchTo == email.trim()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GoldButton(
-                            onClick = { run { sync.signIn(email, password) } },
+                        BrightButton(
+                            onClick = { run { sync.signIn(email, password, replaceLocal = switching) } },
                             enabled = !busy && email.isNotBlank() && password.isNotBlank(),
-                        ) { Text("Sign in") }
+                        ) { Text(if (switching) "Switch account" else "Sign in") }
                         TextButton(
                             onClick = { run { sync.signUp(email, password) } },
                             enabled = !busy && email.isNotBlank() && password.length >= 6,
@@ -159,7 +167,7 @@ fun AccountDialog(onDismiss: () -> Unit) {
         dismissButton = {
             Row {
                 if (status.signedIn) {
-                    TextButton(onClick = { run { sync.signOut(); null } }) {
+                    TextButton(onClick = { run { sync.signOut(); null } }, enabled = !busy) {
                         Text("Sign out", color = MaterialTheme.colorScheme.error)
                     }
                 }

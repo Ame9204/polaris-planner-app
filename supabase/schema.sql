@@ -2,7 +2,7 @@
 -- (Dashboard → SQL Editor → New query → paste everything → Run.)
 -- Running it again is safe: everything is "if not exists" / "or replace".
 --
--- Four tables mirror the app's own: tasks, events, schedule_blocks, notes.
+-- These tables mirror the app's own: tasks, events, schedule_blocks, note_folders, notes.
 -- Each row belongs to the signed-in user who created it (user_id), and the
 -- security rules (RLS) make sure nobody can ever read or change anyone else's rows.
 
@@ -66,6 +66,20 @@ create table if not exists public.notes (
     synced_at   timestamptz not null default now()
 );
 
+create table if not exists public.note_folders (
+    id          text primary key,
+    user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+    name        text not null,
+    created_at  bigint not null,
+    changed_at  bigint not null default 0,
+    deleted     boolean not null default false,
+    synced_at   timestamptz not null default now()
+);
+
+-- Added later (safe to run again): the folder a note is in. Not a foreign key: a note may
+-- arrive before its folder, or outlive it.
+alter table public.notes add column if not exists folder_id text;
+
 -- Added later (safe to run again): series start/end and skipped days for repeating blocks
 alter table public.schedule_blocks add column if not exists starts_on  date;
 alter table public.schedule_blocks add column if not exists ends_on    date;
@@ -75,6 +89,7 @@ alter table public.schedule_blocks add column if not exists skip_dates text not 
 create index if not exists tasks_sync_idx           on public.tasks (user_id, synced_at);
 create index if not exists events_sync_idx          on public.events (user_id, synced_at);
 create index if not exists schedule_blocks_sync_idx on public.schedule_blocks (user_id, synced_at);
+create index if not exists note_folders_sync_idx    on public.note_folders (user_id, synced_at);
 create index if not exists notes_sync_idx           on public.notes (user_id, synced_at);
 
 -- ---------- Newest edit wins ----------
@@ -101,7 +116,7 @@ $$;
 do $$
 declare t text;
 begin
-    foreach t in array array['tasks', 'events', 'schedule_blocks', 'notes'] loop
+    foreach t in array array['tasks', 'events', 'schedule_blocks', 'note_folders', 'notes'] loop
         execute format('drop trigger if exists keep_newest on public.%I', t);
         execute format(
             'create trigger keep_newest before insert or update on public.%I
@@ -114,7 +129,7 @@ end $$;
 do $$
 declare t text;
 begin
-    foreach t in array array['tasks', 'events', 'schedule_blocks', 'notes'] loop
+    foreach t in array array['tasks', 'events', 'schedule_blocks', 'note_folders', 'notes'] loop
         execute format('alter table public.%I enable row level security', t);
         execute format('drop policy if exists "own rows" on public.%I', t);
         execute format(
@@ -122,3 +137,6 @@ begin
              using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
     end loop;
 end $$;
+
+-- Let the app see new tables and columns right away
+notify pgrst, 'reload schema';

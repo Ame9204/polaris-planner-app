@@ -2,10 +2,10 @@
 <resources>
     <!--
         What Android shows while the app starts, before Compose draws anything.
-        Dark with a black background, so there's no white flash on launch.
+        The night sky colour, so there's no white flash on launch.
     -->
     <style name="Theme.Polaris" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF0E0E0E</item>
-        <item name="android:colorBackground">#FF0E0E0E</item>
+        <item name="android:windowBackground">#FF080B14</item>
+        <item name="android:colorBackground">#FF080B14</item>
     </style>
 </resources>

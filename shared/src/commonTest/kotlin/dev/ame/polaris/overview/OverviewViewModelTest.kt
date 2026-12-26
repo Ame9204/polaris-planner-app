@@ -68,7 +68,7 @@ class OverviewViewModelTest {
         tasks.upsert(Task("t1", "Pay rent", due = monday, createdAt = 1))
         val vm = watchedViewModel()
 
-        vm.completeTask("t1")
+        tasks.toggleDone("t1") // e.g. ticked on the Tasks page
 
         assertTrue(vm.state.value.tasks.isEmpty())
         assertTrue(tasks.items.value.single().done) // still exists, just done

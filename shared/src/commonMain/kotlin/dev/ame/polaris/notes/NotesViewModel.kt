@@ -21,25 +21,39 @@ data class NotesUiState(
     val query: String = "",
     val notes: List<Note> = emptyList(),
     val selectedId: String? = null,
+    val folders: List<NoteFolder> = emptyList(),
+    val openFolderId: String? = null,
 ) {
     val selected: Note? get() = notes.firstOrNull { it.id == selectedId }
+
+    /** The folder being looked at, or null for the main list. */
+    val openFolder: NoteFolder? get() = folders.firstOrNull { it.id == openFolderId }
+
+    fun folderOf(note: Note): NoteFolder? = folders.firstOrNull { it.id == note.folderId }
+
+    /** What the list shows. A search looks through every folder. */
+    val shown: List<Note>
+        get() = if (query.isNotBlank()) notes else notes.filter { folderOf(it) == openFolder }
 }
 
 /** How long typing has to pause before it's written to the database. */
 const val SaveDelayMs = 300L
 
-class NotesViewModel(private val dao: NoteDao) : ViewModel() {
+class NotesViewModel(private val dao: NoteDao, private val folderDao: NoteFolderDao) : ViewModel() {
 
     private val query = MutableStateFlow("")
     private val selectedId = MutableStateFlow<String?>(null)
+    private val openFolderId = MutableStateFlow<String?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val state: StateFlow<NotesUiState> = combine(
         query.flatMapLatest { dao.observeSearch(it.trim()) },
         query,
         selectedId,
-    ) { notes, q, selected ->
-        NotesUiState(q, notes, selected)
+        folderDao.observeAll(),
+        openFolderId,
+    ) { notes, q, selected, folders, open ->
+        NotesUiState(q, notes, selected, folders, open)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotesUiState())
 
     // ---- Autosave ----
@@ -69,7 +83,7 @@ class NotesViewModel(private val dao: NoteDao) : ViewModel() {
     fun create() {
         leaveCurrent()
         val now = nowMillis()
-        val note = Note(id = newId(), createdAt = now, updatedAt = now)
+        val note = Note(id = newId(), createdAt = now, updatedAt = now, folderId = state.value.openFolder?.id)
         query.value = "" // so the new note isn't hidden by an old search
         selectedId.value = note.id
         viewModelScope.launch { writeLock.withLock { dao.upsert(note) } }
@@ -84,6 +98,45 @@ class NotesViewModel(private val dao: NoteDao) : ViewModel() {
     fun close() {
         leaveCurrent()
         selectedId.value = null
+    }
+
+    // ---- Folders ----
+
+    /** Opens a folder, or goes back to the main list with null. */
+    fun openFolder(id: String?) {
+        openFolderId.value = id
+        query.value = ""
+    }
+
+    /** Makes a folder, and puts the note [moving] in it if there is one. */
+    fun createFolder(name: String, moving: String? = null) {
+        val clean = name.trim().ifEmpty { return }
+        val folder = NoteFolder(id = newId(), name = clean, createdAt = nowMillis())
+        viewModelScope.launch {
+            folderDao.upsert(folder)
+            if (moving != null) writeLock.withLock { dao.setFolder(moving, folder.id) }
+        }
+    }
+
+    fun renameFolder(folder: NoteFolder, name: String) {
+        val clean = name.trim().ifEmpty { return }
+        viewModelScope.launch { folderDao.upsert(folder.copy(name = clean)) }
+    }
+
+    /** The notes inside are kept; they move to the main list. */
+    fun deleteFolder(id: String) {
+        if (openFolderId.value == id) openFolderId.value = null
+        viewModelScope.launch { folderDao.delete(id) }
+    }
+
+    /** Puts a deleted folder back, with its notes in it (for Undo). */
+    fun restoreFolder(folder: NoteFolder) {
+        viewModelScope.launch { folderDao.upsert(folder) }
+    }
+
+    /** Moves a note into a folder, or out of one with null. */
+    fun moveNote(id: String, folderId: String?) {
+        viewModelScope.launch { writeLock.withLock { dao.setFolder(id, folderId) } }
     }
 
     fun togglePinned(id: String) {

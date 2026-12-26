@@ -21,6 +21,8 @@ data class Note(
     /** Deleted rows stay as a marker, so the deletion can reach your other devices. */
     @ColumnInfo(defaultValue = "0")
     val deleted: Boolean = false,
+    /** The NoteFolder it's in. Null, or a folder that no longer exists, means none. */
+    val folderId: String? = null,
 ) {
     val isBlank: Boolean get() = title.isBlank() && body.isBlank()
 }

@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,61 +27,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.ame.polaris.util.hhmm
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
-import dev.ame.polaris.ui.GoldButton
+import dev.ame.polaris.Palette
+import dev.ame.polaris.ui.BrightButton
 
-/** The weather shown in the Overview header. Tap it to change the place or unit. */
+/** The weather on Overview, in one or two quiet lines. Tap it to change the place or unit. */
 @Composable
 fun WeatherBadge(state: WeatherUiState, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
     val place = state.place
-    if (place == null) {
-        TextButton(onClick = onClick, modifier = modifier) { Text("☀ Set weather location") }
-        return
-    }
-
-    Column(
-        modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(8.dp),
-        horizontalAlignment = Alignment.End,
-    ) {
-        val weather = state.weather
-        if (weather == null) {
-            Text(
-                if (state.refreshing) "Loading weather…" else "Weather unavailable",
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        } else {
-            val c = condition(weather.code, weather.isDay)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.symbol, style = MaterialTheme.typography.headlineSmall, color = colors.primary)
-                Text(
-                    " ${degrees(weather.temperature)}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = colors.onBackground,
-                )
+    val weather = state.weather
+    val text = when {
+        place == null -> "Set weather location"
+        weather == null -> if (state.refreshing) "Loading weather…" else "Weather unavailable"
+        else -> buildString {
+            append("${degrees(weather.temperature)} ${condition(weather.code, weather.isDay).description}, ${place.name}")
+            if (weather.high != null && weather.low != null) {
+                append("\nHigh ${degrees(weather.high)}, low ${degrees(weather.low)}")
             }
-            val highLow = if (weather.high != null && weather.low != null) {
-                " · H ${degrees(weather.high)} L ${degrees(weather.low)}"
-            } else ""
-            Text(c.description + highLow, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            // Offline: say how old the weather is, so it isn't mistaken for live.
+            if (state.offline) append("\nOffline, from ${timeOf(weather.fetchedAt)}")
         }
-        Text(
-            buildString {
-                append(place.name)
-                // Offline: say how old the weather is, so it isn't mistaken for live.
-                if (state.offline && weather != null) append(" · offline, from ${timeOf(weather.fetchedAt)}")
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.End,
-        )
     }
+    Text(
+        text,
+        modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = Palette.Soft,
+    )
 }
 
 private fun timeOf(millis: Long): String =
@@ -120,7 +95,7 @@ fun WeatherSettingsDialog(
                         keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
                         modifier = Modifier.weight(1f),
                     )
-                    GoldButton(onClick = { onSearch(query) }, enabled = query.trim().length >= 2 && !state.searching) {
+                    BrightButton(onClick = { onSearch(query) }, enabled = query.trim().length >= 2 && !state.searching) {
                         Text(if (state.searching) "…" else "Search")
                     }
                 }

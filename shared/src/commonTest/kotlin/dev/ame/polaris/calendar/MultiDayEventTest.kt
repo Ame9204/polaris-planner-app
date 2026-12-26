@@ -1,6 +1,6 @@
 package dev.ame.polaris.calendar
 
-import dev.ame.polaris.overview.eventCountdown
+import dev.ame.polaris.overview.comingUp
 import dev.ame.polaris.schedule.FakeScheduleDao
 import dev.ame.polaris.schedule.ScheduleDay
 import dev.ame.polaris.schedule.ScheduleViewModel
@@ -85,10 +85,12 @@ class MultiDayEventTest {
     }
 
     @Test
-    fun overviewCountdownForOngoingEvents() {
-        val now = LocalTime(12, 0)
-        assertEquals("until 11 Nov", eventCountdown(trip, LocalDate(2026, 11, 10), now))
-        assertEquals("ends today", eventCountdown(trip, wed, now))
-        assertEquals("today", eventCountdown(trip, mon, now)) // first day: counts like an all-day event
+    fun overviewShowsAnOngoingEventAsToday() {
+        fun label(today: LocalDate) =
+            comingUp(emptyList(), listOf(trip), emptyList(), today, LocalTime(12, 0)).single().whenLabel
+        assertEquals("Tomorrow", label(LocalDate(2026, 11, 8)))
+        assertEquals("Today", label(mon))                      // first day
+        assertEquals("Today", label(LocalDate(2026, 11, 10)))  // in the middle
+        assertEquals("Today", label(wed))                      // last day
     }
 }

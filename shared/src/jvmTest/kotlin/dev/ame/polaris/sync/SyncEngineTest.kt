@@ -5,6 +5,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import dev.ame.polaris.calendar.CalendarEvent
 import dev.ame.polaris.data.PolarisDatabase
 import dev.ame.polaris.notes.Note
+import dev.ame.polaris.notes.NoteFolder
 import dev.ame.polaris.schedule.ScheduleBlock
 import dev.ame.polaris.tasks.Task
 import kotlinx.coroutines.flow.first
@@ -178,5 +179,98 @@ class SyncEngineTest {
         sync(phone)
 
         assertEquals(1, server.tables["tasks"]?.size) // everything uploaded again
+    }
+
+    // ---------- Clocks that disagree ----------
+
+    private val future = System.currentTimeMillis() + 3_600_000 // a phone running an hour ahead
+
+    @Test
+    fun newItemsStillUploadAfterSyncingWithADeviceWhoseClockIsAhead() = runTest {
+        phone.taskDao().upsertRaw(Task("p", "From the phone", createdAt = 1, changedAt = future))
+        sync(phone); sync(desktop); sync(desktop)
+
+        desktop.taskDao().upsert(Task("d", "From the desktop", createdAt = 2))
+        sync(desktop); sync(phone)
+
+        assertEquals("From the desktop", phone.taskDao().findById("d")?.title)
+    }
+
+    @Test
+    fun editingAnItemFromADeviceWhoseClockIsAheadWins() = runTest {
+        phone.taskDao().upsertRaw(Task("t", "Pay rent", createdAt = 1, changedAt = future))
+        phone.noteDao().upsertRaw(Note("n", "Ideas", createdAt = 1, updatedAt = 1, changedAt = future))
+        sync(phone); sync(desktop); sync(desktop)
+
+        desktop.taskDao().toggleDone("t")
+        desktop.noteDao().updateContent("n", "Better ideas", "", updatedAt = 2)
+        sync(desktop); sync(phone)
+
+        assertEquals(true, phone.taskDao().findById("t")?.done)
+        assertEquals("Better ideas", phone.noteDao().findById("n")?.title)
+    }
+
+    // ---------- Switching accounts ----------
+
+    @Test
+    fun theFirstAccountKeepsWhatIsAlreadyOnTheDevice() = runTest {
+        phone.taskDao().upsert(Task("t", "Made before signing in", createdAt = 1))
+
+        assertEquals(Claim.Ok, engine(phone).claim("ame"))
+        assertEquals(Claim.Ok, engine(phone).claim("ame")) // signing out and back in
+
+        assertEquals(1, phone.taskDao().observeAll().first().size)
+    }
+
+    @Test
+    fun switchingAccountsAsksFirstThenStartsEmpty() = runTest {
+        engine(phone).claim("ame")
+        phone.taskDao().upsert(Task("t", "Ame's task", createdAt = 1))
+        phone.eventDao().upsert(CalendarEvent("e", "Ame's event", LocalDate(2026, 11, 12), createdAt = 1))
+        phone.scheduleDao().upsert(ScheduleBlock("b", "Gym", LocalTime(7, 0), LocalTime(8, 0), days = 127, createdAt = 1))
+        phone.noteDao().upsert(Note("n", "Ame's note", createdAt = 1, updatedAt = 1))
+        sync(phone)
+
+        assertEquals(Claim.NeedsConfirm, engine(phone).claim("sam"))
+        assertEquals("Ame's task", phone.taskDao().findById("t")?.title) // nothing erased yet
+
+        assertEquals(Claim.Ok, engine(phone).claim("sam", replace = true))
+        server.tables.clear() // Sam's cloud is a different, empty one
+        val report = sync(phone)
+
+        assertEquals(SyncReport(pushed = 0, pulled = 0), report) // none of Ame's rows go to Sam
+        assertEquals(null, phone.taskDao().findById("t"))
+        assertEquals(null, phone.eventDao().findById("e"))
+        assertEquals(null, phone.scheduleDao().findById("b"))
+        assertEquals(null, phone.noteDao().findById("n"))
+    }
+
+    @Test
+    fun switchingAccountsNeverErasesChangesThatWereNotUploaded() = runTest {
+        engine(phone).claim("ame")
+        sync(phone)
+        phone.taskDao().upsert(Task("t", "Written offline", createdAt = 1))
+
+        assertEquals(Claim.Unsent, engine(phone).claim("sam", replace = true))
+
+        assertEquals("Written offline", phone.taskDao().findById("t")?.title)
+        assertEquals(Claim.Ok, engine(phone).claim("ame")) // still Ame's device
+    }
+
+    @Test
+    fun foldersAndTheirNotesReachTheOtherDevice() = runTest {
+        phone.noteFolderDao().upsert(NoteFolder("f", "Uni", createdAt = 1))
+        phone.noteDao().upsert(Note("n", title = "Lecture", createdAt = 1, updatedAt = 1, folderId = "f"))
+        sync(phone)
+        sync(desktop)
+        assertEquals("Uni", desktop.noteFolderDao().observeAll().first().single().name)
+        assertEquals("f", desktop.noteDao().observeSearch("").first().single().folderId)
+
+        desktop.noteDao().setFolder("n", null)
+        desktop.noteFolderDao().delete("f")
+        sync(desktop)
+        sync(phone)
+        assertTrue(phone.noteFolderDao().observeAll().first().isEmpty())
+        assertEquals(null, phone.noteDao().observeSearch("").first().single().folderId)
     }
 }

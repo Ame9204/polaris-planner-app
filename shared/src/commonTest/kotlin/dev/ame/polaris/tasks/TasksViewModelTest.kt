@@ -76,4 +76,11 @@ class TasksViewModelTest {
 
         assertEquals(listOf("A"), vm.tasks.value.map { it.title })
     }
+
+    @Test
+    fun doneTasksShowTheLatestFinishedFirst() {
+        fun task(id: String, done: Boolean, changedAt: Long) = Task(id, id, done = done, createdAt = 0, changedAt = changedAt)
+        val tasks = listOf(task("old", true, 1), task("open", false, 9), task("new", true, 3), task("mid", true, 2))
+        assertEquals(listOf("new", "mid", "old"), latestDone(tasks).map { it.id })
+    }
 }

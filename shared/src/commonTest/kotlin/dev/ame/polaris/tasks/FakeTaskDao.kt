@@ -49,4 +49,10 @@ class FakeTaskDao : TaskDao {
     override suspend fun changedSince(since: Long): List<Task> = items.value.filter { it.changedAt > since }
 
     override suspend fun findById(id: String): Task? = items.value.firstOrNull { it.id == id }
+
+    override suspend fun latestChange(): Long? = items.value.maxOfOrNull { it.changedAt }
+
+    override suspend fun eraseUpTo(through: Long) {
+        items.update { list -> list.filter { it.changedAt > through } }
+    }
 }

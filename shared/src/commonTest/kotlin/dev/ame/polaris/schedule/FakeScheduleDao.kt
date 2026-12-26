@@ -33,4 +33,10 @@ class FakeScheduleDao : ScheduleDao {
     override suspend fun changedSince(since: Long): List<ScheduleBlock> = items.value.filter { it.changedAt > since }
 
     override suspend fun findById(id: String): ScheduleBlock? = items.value.firstOrNull { it.id == id }
+
+    override suspend fun latestChange(): Long? = items.value.maxOfOrNull { it.changedAt }
+
+    override suspend fun eraseUpTo(through: Long) {
+        items.update { list -> list.filter { it.changedAt > through } }
+    }
 }

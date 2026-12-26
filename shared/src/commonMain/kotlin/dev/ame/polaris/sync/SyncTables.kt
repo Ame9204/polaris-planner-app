@@ -3,6 +3,7 @@ package dev.ame.polaris.sync
 import dev.ame.polaris.calendar.CalendarEvent
 import dev.ame.polaris.data.PolarisDatabase
 import dev.ame.polaris.notes.Note
+import dev.ame.polaris.notes.NoteFolder
 import dev.ame.polaris.schedule.ScheduleBlock
 import dev.ame.polaris.tasks.Task
 import kotlinx.datetime.LocalDate
@@ -70,6 +71,16 @@ data class NoteRow(
     @SerialName("updated_at") val updatedAt: Long,
     @SerialName("changed_at") val changedAt: Long,
     val deleted: Boolean,
+    @SerialName("folder_id") val folderId: String? = null,
+)
+
+@Serializable
+data class FolderRow(
+    val id: String,
+    val name: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("changed_at") val changedAt: Long,
+    val deleted: Boolean,
 )
 
 /**
@@ -97,7 +108,13 @@ class SyncTable<L, R>(
     private val toRow: (L) -> R,
     private val fromRow: (R) -> L,
     private val changedAtOf: (L) -> Long,
+    private val eraseUpTo: suspend (Long) -> Unit,
 ) {
+    suspend fun hasChangesSince(since: Long): Boolean = changedSince(since).isNotEmpty()
+
+    /** Erases local rows last changed at or before [through] (for switching accounts). */
+    suspend fun erase(through: Long) = eraseUpTo(through)
+
     /** Local rows changed after [since], as cloud JSON, plus the newest changedAt among them. */
     suspend fun localChanges(since: Long): Pair<List<JsonObject>, Long?> {
         val rows = changedSince(since)
@@ -124,18 +141,20 @@ class SyncTable<L, R>(
     }
 }
 
-/** The four tables that sync, wired to the app's database. (Settings stay on each device.) */
+/** The tables that sync, wired to the app's database. (Settings stay on each device.) */
 fun syncTables(db: PolarisDatabase): List<SyncTable<*, *>> {
     val tasks = db.taskDao()
     val events = db.eventDao()
     val blocks = db.scheduleDao()
     val notes = db.noteDao()
+    val folders = db.noteFolderDao()
     return listOf(
         SyncTable(
             "tasks", TaskRow.serializer(), tasks::changedSince, tasks::findById, tasks::upsertRaw,
             toRow = { TaskRow(it.id, it.title, it.done, it.due, it.createdAt, it.remindAt, it.changedAt, it.deleted) },
             fromRow = { Task(it.id, it.title, it.done, it.due, it.createdAt, it.remindAt, it.changedAt, it.deleted) },
             changedAtOf = { it.changedAt },
+            eraseUpTo = tasks::eraseUpTo,
         ),
         SyncTable(
             "events", EventRow.serializer(), events::changedSince, events::findById, events::upsertRaw,
@@ -147,6 +166,7 @@ fun syncTables(db: PolarisDatabase): List<SyncTable<*, *>> {
                 )
             },
             changedAtOf = { it.changedAt },
+            eraseUpTo = events::eraseUpTo,
         ),
         SyncTable(
             "schedule_blocks", BlockRow.serializer(), blocks::changedSince, blocks::findById, blocks::upsertRaw,
@@ -165,12 +185,21 @@ fun syncTables(db: PolarisDatabase): List<SyncTable<*, *>> {
                 )
             },
             changedAtOf = { it.changedAt },
+            eraseUpTo = blocks::eraseUpTo,
+        ),
+        SyncTable(
+            "note_folders", FolderRow.serializer(), folders::changedSince, folders::findById, folders::upsertRaw,
+            toRow = { FolderRow(it.id, it.name, it.createdAt, it.changedAt, it.deleted) },
+            fromRow = { NoteFolder(it.id, it.name, it.createdAt, it.changedAt, it.deleted) },
+            changedAtOf = { it.changedAt },
+            eraseUpTo = folders::eraseUpTo,
         ),
         SyncTable(
             "notes", NoteRow.serializer(), notes::changedSince, notes::findById, notes::upsertRaw,
-            toRow = { NoteRow(it.id, it.title, it.body, it.pinned, it.createdAt, it.updatedAt, it.changedAt, it.deleted) },
-            fromRow = { Note(it.id, it.title, it.body, it.pinned, it.createdAt, it.updatedAt, it.changedAt, it.deleted) },
+            toRow = { NoteRow(it.id, it.title, it.body, it.pinned, it.createdAt, it.updatedAt, it.changedAt, it.deleted, it.folderId) },
+            fromRow = { Note(it.id, it.title, it.body, it.pinned, it.createdAt, it.updatedAt, it.changedAt, it.deleted, it.folderId) },
             changedAtOf = { it.changedAt },
+            eraseUpTo = notes::eraseUpTo,
         ),
     )
 }

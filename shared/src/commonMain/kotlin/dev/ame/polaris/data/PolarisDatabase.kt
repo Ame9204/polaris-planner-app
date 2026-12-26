@@ -12,6 +12,8 @@ import dev.ame.polaris.calendar.CalendarEvent
 import dev.ame.polaris.calendar.EventDao
 import dev.ame.polaris.notes.Note
 import dev.ame.polaris.notes.NoteDao
+import dev.ame.polaris.notes.NoteFolder
+import dev.ame.polaris.notes.NoteFolderDao
 import dev.ame.polaris.schedule.ScheduleBlock
 import dev.ame.polaris.schedule.ScheduleDao
 import dev.ame.polaris.tasks.Task
@@ -38,10 +40,11 @@ import kotlinx.datetime.LocalTime
  *  7: + events.endDate (multi-day events)
  *  8: + changedAt, deleted on tasks/events/schedule_blocks/notes (getting ready for sync)
  *  9: + schedule_blocks.startsOn/endsOn/skipDates (edit one day or the rest of a series)
+ *  10: + note_folders, notes.folderId (folders in Notes)
  */
 @Database(
-    entities = [Task::class, CalendarEvent::class, ScheduleBlock::class, Note::class, Setting::class],
-    version = 9,
+    entities = [Task::class, CalendarEvent::class, ScheduleBlock::class, Note::class, NoteFolder::class, Setting::class],
+    version = 10,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -51,6 +54,7 @@ import kotlinx.datetime.LocalTime
         AutoMigration(from = 6, to = 7),
         AutoMigration(from = 7, to = 8),
         AutoMigration(from = 8, to = 9),
+        AutoMigration(from = 9, to = 10),
     ],
 )
 @TypeConverters(Converters::class)
@@ -60,6 +64,7 @@ abstract class PolarisDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
     abstract fun scheduleDao(): ScheduleDao
     abstract fun noteDao(): NoteDao
+    abstract fun noteFolderDao(): NoteFolderDao
     abstract fun settingDao(): SettingDao
 }
 

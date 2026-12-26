@@ -21,6 +21,7 @@ import kotlin.test.assertTrue
 class NotesViewModelTest {
 
     private val dao = FakeNoteDao()
+    private val folderDao = FakeNoteFolderDao()
 
     // Tests share one virtual clock, so `delay(300)` in autosave takes no real time:
     // advanceTimeBy / advanceUntilIdle move the clock forward instantly.
@@ -31,7 +32,7 @@ class NotesViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private fun TestScope.watchedViewModel(): NotesViewModel {
-        val vm = NotesViewModel(dao)
+        val vm = NotesViewModel(dao, folderDao)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         return vm
     }
@@ -98,5 +99,55 @@ class NotesViewModelTest {
         vm.setQuery("milk")
 
         assertEquals(setOf("1", "2"), vm.state.value.notes.map { it.id }.toSet())
+    }
+
+    // ---- Folders ----
+
+    private fun note(id: String, folderId: String? = null) = Note(id, title = id, createdAt = 1, updatedAt = 1, folderId = folderId)
+    private fun NotesViewModel.shown() = state.value.shown.map { it.id }.toSet()
+
+    @Test
+    fun notesShowInTheirFolderAndSearchLooksEverywhere() = runTest {
+        val vm = watchedViewModel()
+        vm.createFolder("  Uni ")
+        val uni = vm.state.value.folders.single()
+        assertEquals("Uni", uni.name)
+        dao.upsert(note("inside", uni.id))
+        dao.upsert(note("outside"))
+
+        assertEquals(setOf("outside"), vm.shown())
+        vm.setQuery("side")
+        assertEquals(setOf("inside", "outside"), vm.shown())
+        vm.openFolder(uni.id)
+        assertEquals(setOf("inside"), vm.shown())
+
+        vm.create() // a note made in a folder belongs to it
+        assertEquals(uni.id, vm.state.value.selected?.folderId)
+    }
+
+    @Test
+    fun deletingAFolderKeepsItsNotesAndUndoRefillsIt() = runTest {
+        val vm = watchedViewModel()
+        dao.upsert(note("a"))
+        vm.createFolder("Uni", moving = "a")
+        val uni = vm.state.value.folders.single()
+        vm.openFolder(uni.id)
+        assertEquals(setOf("a"), vm.shown())
+
+        vm.deleteFolder(uni.id)
+        assertNull(vm.state.value.openFolder)
+        assertEquals(setOf("a"), vm.shown()) // now in the main list
+
+        vm.restoreFolder(uni)
+        assertEquals(emptySet(), vm.shown())
+        vm.moveNote("a", null)
+        assertEquals(setOf("a"), vm.shown())
+    }
+
+    @Test
+    fun aFolderNeedsAName() = runTest {
+        val vm = watchedViewModel()
+        vm.createFolder("  ")
+        assertTrue(vm.state.value.folders.isEmpty())
     }
 }
